@@ -3,8 +3,8 @@ See the LICENSE file for licensing information.
 
 Abstract:
 Choose a video file and extract its frames for use as photogrammetry input.
-Extracted JPEG frames are written to a temporary directory which is then set
-as the image folder on the job draft.
+Extracted JPEG frames are written to `VideoFrameStorage`, and their folder is then
+set as the image folder on the job draft.
 */
 
 import AVFoundation
@@ -17,12 +17,13 @@ private let logger = Logger(subsystem: ObjectCaptureReconstructionApp.subsystem,
 
 struct VideoInputView: View {
     @Environment(JobDraft.self) private var draft: JobDraft
+    @Environment(AppDataModel.self) private var appDataModel: AppDataModel
 
     @State private var showFileImporter = false
     @State private var thumbnail: CGImage?
     @State private var extractionProgress: Double = 0
     @State private var isExtracting = false
-    @State private var extractedFrameCount: Int?
+    @State private var extraction: VideoHelper.ExtractionResult?
     @State private var extractionTask: Task<Void, Never>?
     /// The URL whose security scope this view opened. Tracked here rather than read
     /// from `draft.videoFile`, which can be cleared (e.g. by an input-mode switch)
@@ -30,6 +31,8 @@ struct VideoInputView: View {
     @State private var scopedURL: URL?
 
     var body: some View {
+        @Bindable var draft = draft
+
         LabeledContent("Video File:") {
             VStack(spacing: 6) {
                 HStack {
@@ -134,6 +137,17 @@ struct VideoInputView: View {
         .onDisappear {
             extractionTask?.cancel()
             releaseSecurityScope()
+            // Keeps the frames if the sheet closed because the job was added.
+            removeExtractedFrames()
+        }
+
+        LabeledContent("Frames:") {
+            Toggle("Skip blurry and duplicate frames", isOn: $draft.skipBlurryAndSimilarFrames)
+        }
+        .onChange(of: draft.skipBlurryAndSimilarFrames) {
+            if let videoFile = draft.videoFile {
+                startExtraction(from: videoFile)
+            }
         }
     }
 
@@ -142,46 +156,60 @@ struct VideoInputView: View {
     private var statusTitle: String {
         if isExtracting {
             return "Extracting frames… \(Int(extractionProgress * 100))%"
-        } else if let count = extractedFrameCount {
-            return "\(count) Frames Extracted"
+        } else if let extraction {
+            return Self.summary(of: extraction)
         } else {
             return "Drag in a video file"
         }
     }
 
+    private static func summary(of extraction: VideoHelper.ExtractionResult) -> String {
+        var skipped: [String] = []
+        if extraction.blurryCount > 0 { skipped.append("\(extraction.blurryCount) blurry") }
+        if extraction.similarCount > 0 { skipped.append("\(extraction.similarCount) similar") }
+
+        let frames = "\(extraction.frameCount) frames"
+        return skipped.isEmpty ? frames : "\(frames) · skipped \(skipped.joined(separator: ", "))"
+    }
+
     private func selectVideo(_ url: URL, releaseScopeOnClear: Bool) {
-        extractionTask?.cancel()
         releaseSecurityScope()
-
-        draft.videoFile = url
-        draft.imageFolder = nil
-        draft.boundingBoxAvailable = false
-        extractedFrameCount = nil
-        isExtracting = true
-        extractionProgress = 0
-        thumbnail = nil
         scopedURL = releaseScopeOnClear ? url : nil
+        draft.videoFile = url
+        thumbnail = nil
+        startExtraction(from: url)
+    }
 
+    private func startExtraction(from url: URL) {
+        discardExtraction()
+        isExtracting = true
+
+        let skipBlurryAndSimilar = draft.skipBlurryAndSimilarFrames
         extractionTask = Task {
             do {
-                let (outputDir, count) = try await VideoHelper.extractFrames(
+                let result = try await VideoHelper.extractFrames(
                     from: url,
-                    framesPerSecond: 2.0
+                    framesPerSecond: 2.0,
+                    skipBlurryAndSimilar: skipBlurryAndSimilar
                 ) { @MainActor progress in
-                    self.extractionProgress = progress
+                    if !Task.isCancelled { self.extractionProgress = progress }
                 }
 
-                if Task.isCancelled { return }
+                if Task.isCancelled {
+                    appDataModel.scheduler.removeVideoFramesIfUnused(in: result.outputDirectory)
+                    return
+                }
 
-                if count == 0 {
+                if result.frameCount == 0 {
                     draft.alertMessage = "No frames could be extracted from the selected video."
                     draft.hasError = true
                     draft.videoFile = nil
-                    draft.imageFolder = nil
                 } else {
-                    draft.imageFolder = outputDir
-                    extractedFrameCount = count
-                    thumbnail = await VideoHelper.thumbnail(for: url)
+                    draft.imageFolder = result.outputDirectory
+                    extraction = result
+                    let firstFrame = await VideoHelper.thumbnail(for: url)
+                    if Task.isCancelled { return }
+                    thumbnail = firstFrame
                 }
             } catch {
                 if Task.isCancelled { return }
@@ -189,7 +217,6 @@ struct VideoInputView: View {
                 draft.alertMessage = error.localizedDescription
                 draft.hasError = true
                 draft.videoFile = nil
-                draft.imageFolder = nil
             }
 
             isExtracting = false
@@ -197,15 +224,27 @@ struct VideoInputView: View {
     }
 
     private func clearVideo() {
-        extractionTask?.cancel()
+        discardExtraction()
         releaseSecurityScope()
         draft.videoFile = nil
-        draft.imageFolder = nil
-        draft.boundingBoxAvailable = false
-        extractedFrameCount = nil
         thumbnail = nil
         isExtracting = false
+    }
+
+    /// Stops any extraction in progress and deletes the frames of the previous one.
+    private func discardExtraction() {
+        extractionTask?.cancel()
+        removeExtractedFrames()
         extractionProgress = 0
+        draft.imageFolder = nil
+        draft.boundingBoxAvailable = false
+    }
+
+    private func removeExtractedFrames() {
+        if let extraction {
+            appDataModel.scheduler.removeVideoFramesIfUnused(in: extraction.outputDirectory)
+        }
+        extraction = nil
     }
 
     private func releaseSecurityScope() {

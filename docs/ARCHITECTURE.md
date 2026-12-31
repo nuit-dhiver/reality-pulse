@@ -80,6 +80,25 @@ Launch recovery:
 
 Completed output filenames are recorded when `PhotogrammetrySession.Output.requestComplete` is received.
 
+### Video Input
+
+`PhotogrammetrySession` needs still images, so `VideoHelper.extractFrames` turns a video into a folder of JPEGs (2 per second) that becomes the job's image folder. By default it also leaves out frames that slow reconstruction down or hurt matching:
+
+1. For every half second, compare four small frames and take the first one, unless a later one is clearly sharper.
+2. `FrameSelector` drops frames that are blurry compared with their neighbors. The check is relative because a plain object has little detail even in focus. A long blurry stretch is kept, so that no side of the object goes missing.
+3. `FrameSelector` measures how far the picture moved with Vision optical flow, and collapses runs that barely moved into their sharpest frame. "Barely" is relative to the pace of the video, because an object on a turntable can move less than the sway of a handheld camera that is standing still.
+4. Only the selected frames are decoded at full size and saved.
+
+The **Skip blurry and duplicate frames** checkbox in the job setup sheet turns this off, which saves one frame every half second as is. The tuning values are constants at the top of `FrameSelector`.
+
+`VideoFrameStorage` keeps the frames in `Application Support/ObjectCaptureReconstruction/VideoFrames`, because macOS may empty the temporary directory while a job is still queued. Nothing else cleans that folder, so the app deletes frames when:
+
+- the setup sheet closes, or switches to another input, without the frames being used by a job
+- their job completes, is removed, or gets another input
+- the app launches and no unfinished job uses them. This is skipped if the queue could not be loaded or another copy of the app is running.
+
+Failed, cancelled, and interrupted jobs keep their frames until they are removed.
+
 ### Additional Exports
 
 After a job completes, `ModelExportService` converts each completed USDZ into the job's selected `ModelExportFormat`s, written next to it:
@@ -143,3 +162,5 @@ The focused test target verifies:
 - completed-output preservation on retry
 - stale output deletion before retry
 - one-time legacy JSON migration
+- video frame selection (blurry, still, and slowly moving footage) and extraction
+- video frame storage and cleanup

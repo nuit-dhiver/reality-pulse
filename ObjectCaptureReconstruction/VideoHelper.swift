@@ -5,7 +5,7 @@ Abstract:
 Helper class for extracting frames from a video file using AVFoundation.
 RealityKit's PhotogrammetrySession requires a folder of still images as input,
 so this helper converts video files into per-frame JPEG images saved in a
-temporary directory that is then used as the image folder for reconstruction.
+folder that is then used as the image folder for reconstruction.
 */
 
 import AVFoundation
@@ -34,10 +34,33 @@ class VideoHelper {
             case .noVideoTrack:
                 return "No video track found in the selected file."
             case .cannotCreateOutputDirectory:
-                return "Cannot create a temporary directory for the extracted frames."
+                return "Cannot create a folder for the extracted frames."
             }
         }
     }
+
+    struct ExtractionResult {
+        let outputDirectory: URL
+        /// The number of frames written to `outputDirectory`.
+        let frameCount: Int
+        /// Frames left out because they were blurry.
+        var blurryCount = 0
+        /// Frames left out because the picture had barely moved.
+        var similarCount = 0
+    }
+
+    /// How many frames to compare when picking the sharpest one for each saved frame.
+    private static let candidatesPerFrame = 4
+
+    /// How much sharper a later candidate must be to replace an earlier one. Without this,
+    /// tiny differences between equally sharp frames would space the saved frames unevenly.
+    private static let minimumSharpnessGain = 1.1
+
+    /// The longest side of the images used to judge frames. Large enough to show motion blur.
+    private static let analysisDimension = 1024.0
+
+    /// The share of the progress bar given to judging frames before writing them.
+    private static let analysisProgressShare = 0.6
 
     /// Extracts frames from a video file and saves them as JPEG images.
     ///
@@ -45,13 +68,18 @@ class VideoHelper {
     ///   - videoURL: The URL of the video file to process.
     ///   - framesPerSecond: How many frames to capture per second of video (default: 2).
     ///     Values below 0.5 are clamped to 0.5 (one frame every two seconds).
-    ///   - progressHandler: Called on the main actor with a value in 0.0–1.0 as frames are written.
-    /// - Returns: A tuple of the output directory URL and the number of successfully written frames.
+    ///   - skipBlurryAndSimilar: Whether to pick the sharpest frame of each moment, and leave
+    ///     out blurry frames and frames that show nearly the same picture (default: true).
+    ///   - storage: Where to create the output directory.
+    ///   - progressHandler: Called on the main actor with a value in 0.0–1.0 as frames are processed.
+    /// - Returns: The output directory and how many frames were written and skipped.
     static func extractFrames(
         from videoURL: URL,
         framesPerSecond: Double = 2.0,
+        skipBlurryAndSimilar: Bool = true,
+        storage: VideoFrameStorage = .standard,
         progressHandler: @escaping @MainActor (Double) -> Void
-    ) async throws -> (outputDirectory: URL, frameCount: Int) {
+    ) async throws -> ExtractionResult {
         let asset = AVURLAsset(url: videoURL)
 
         let tracks = try await asset.loadTracks(withMediaType: .video)
@@ -63,15 +91,6 @@ class VideoHelper {
         let durationSeconds = CMTimeGetSeconds(duration)
         guard durationSeconds > 0 else {
             throw ExtractionError.invalidVideoFile
-        }
-
-        // Create a unique temporary directory for this extraction run.
-        let outputDirectory = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appending(path: "reality-pulse-frames-\(UUID().uuidString)", directoryHint: .isDirectory)
-        do {
-            try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
-        } catch {
-            throw ExtractionError.cannotCreateOutputDirectory
         }
 
         // Build the list of sample times at the requested cadence.
@@ -87,17 +106,111 @@ class VideoHelper {
             t += frameInterval
         }
 
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        let tolerance = CMTime(seconds: frameInterval / 2.0, preferredTimescale: 600)
-        generator.requestedTimeToleranceBefore = tolerance
-        generator.requestedTimeToleranceAfter = tolerance
+        guard skipBlurryAndSimilar else {
+            let tolerance = CMTime(seconds: frameInterval / 2.0, preferredTimescale: 600)
+            return try await writeFrames(
+                at: times, of: asset, tolerance: tolerance, storage: storage, progressHandler: progressHandler
+            )
+        }
 
-        let totalFrames = times.count
+        let (selectedTimes, selection) = try await selectFrames(
+            at: times, of: asset, frameInterval: frameInterval, durationSeconds: durationSeconds
+        ) { progressHandler($0 * analysisProgressShare) }
+
+        // Ask for the exact frames that were judged, not their neighbors.
+        var result = try await writeFrames(at: selectedTimes, of: asset, tolerance: .zero, storage: storage) {
+            progressHandler(analysisProgressShare + $0 * (1 - analysisProgressShare))
+        }
+        result.blurryCount = selection.blurryCount
+        result.similarCount = selection.similarCount
+        logger.log("Skipped \(selection.blurryCount) blurry and \(selection.similarCount) similar frames.")
+        return result
+    }
+
+    /// Judges small versions of the frames and returns the times of the ones worth saving.
+    private static func selectFrames(
+        at times: [CMTime],
+        of asset: AVAsset,
+        frameInterval: Double,
+        durationSeconds: Double,
+        progressHandler: @escaping @MainActor (Double) -> Void
+    ) async throws -> (times: [CMTime], selection: FrameSelector.Selection) {
+        let candidateInterval = frameInterval / Double(candidatesPerFrame)
+        var frameIndices: [CMTime: Int] = [:]
+        var candidateTimes: [CMTime] = []
+        for (index, time) in times.enumerated() {
+            for candidate in 0..<candidatesPerFrame {
+                let offset = CMTime(seconds: Double(candidate) * candidateInterval, preferredTimescale: 600)
+                guard CMTimeGetSeconds(time + offset) < durationSeconds else { break }
+                frameIndices[time + offset] = index
+                candidateTimes.append(time + offset)
+            }
+        }
+
+        let tolerance = CMTime(seconds: candidateInterval / 2.0, preferredTimescale: 600)
+        let generator = makeGenerator(for: asset, tolerance: tolerance)
+        generator.maximumSize = CGSize(width: analysisDimension, height: analysisDimension)
+        defer { generator.cancelAllCGImageGeneration() }
+
+        // Read the candidates as one batch, which is several times faster than one by one.
+        var best = [(time: CMTime, sharpness: Double, thumbnail: CGImage)?](repeating: nil, count: times.count)
+        var processedCount = 0
+        for await result in generator.images(for: candidateTimes) {
+            try Task.checkCancellation()
+            processedCount += 1
+            switch result {
+            case .success(let requestedTime, let image, let actualTime):
+                guard let index = frameIndices[requestedTime] else { continue }
+                // Take the first frame of this moment, unless a later one is clearly sharper.
+                let sharpness = FrameSelector.sharpness(of: image)
+                let isBetter = best[index].map { sharpness > $0.sharpness * minimumSharpnessGain } ?? true
+                if isBetter, let thumbnail = FrameSelector.thumbnail(of: image) {
+                    best[index] = (actualTime, sharpness, thumbnail)
+                }
+            case .failure(let requestedTime, let error):
+                logger.warning("Frame analysis failed at \(CMTimeGetSeconds(requestedTime), format: .fixed(precision: 2))s: \(error)")
+            }
+            await progressHandler(0.5 * Double(processedCount) / Double(candidateTimes.count))
+        }
+        try Task.checkCancellation()
+
+        let frames = best.compactMap { $0 }
+        var comparisonCount = 0
+        let selection = try await FrameSelector.select(sharpness: frames.map(\.sharpness)) { from, to in
+            try Task.checkCancellation()
+            comparisonCount += 1
+            // Long pauses need a few more comparisons than there are frames.
+            await progressHandler(0.5 + 0.5 * min(1, Double(comparisonCount) / Double(frames.count)))
+            return autoreleasepool {
+                FrameSelector.motion(from: frames[from].thumbnail, to: frames[to].thumbnail)
+            }
+        }
+        return (selection.keptIndices.map { frames[$0].time }, selection)
+    }
+
+    /// Saves the frames at the given times as full-size JPEG images in a new folder.
+    private static func writeFrames(
+        at times: [CMTime],
+        of asset: AVAsset,
+        tolerance: CMTime,
+        storage: VideoFrameStorage,
+        progressHandler: @escaping @MainActor (Double) -> Void
+    ) async throws -> ExtractionResult {
+        let outputDirectory: URL
+        do {
+            outputDirectory = try storage.makeFolder()
+        } catch {
+            throw ExtractionError.cannotCreateOutputDirectory
+        }
+
+        let generator = makeGenerator(for: asset, tolerance: tolerance)
         var frameCount = 0
 
         for (index, time) in times.enumerated() {
-            if Task.isCancelled { break }
+            if Task.isCancelled {
+                storage.removeFolder(outputDirectory)
+                throw CancellationError()
+            }
 
             let cgImage: CGImage
             do {
@@ -120,10 +233,18 @@ class VideoHelper {
                 }
             }
 
-            await MainActor.run { progressHandler(Double(index + 1) / Double(totalFrames)) }
+            await progressHandler(Double(index + 1) / Double(times.count))
         }
-        logger.log("Extracted \(frameCount) of \(totalFrames) frames from \(videoURL.lastPathComponent)")
-        return (outputDirectory, frameCount)
+        logger.log("Extracted \(frameCount) of \(times.count) frames")
+        return ExtractionResult(outputDirectory: outputDirectory, frameCount: frameCount)
+    }
+
+    private static func makeGenerator(for asset: AVAsset, tolerance: CMTime) -> AVAssetImageGenerator {
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = tolerance
+        generator.requestedTimeToleranceAfter = tolerance
+        return generator
     }
 
     /// Returns `true` when the URL's file extension matches a supported video format.

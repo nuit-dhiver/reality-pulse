@@ -45,9 +45,11 @@ class JobScheduler {
     private var sleepPreventionActivity: NSObjectProtocol?
     private var isLoadingPersistedState = false
     private let store: JobStore
+    private let videoFrameStorage: VideoFrameStorage
 
-    init(store: JobStore) {
+    init(store: JobStore, videoFrameStorage: VideoFrameStorage = .standard) {
         self.store = store
+        self.videoFrameStorage = videoFrameStorage
     }
 
     var persistenceErrorMessage: String? {
@@ -83,15 +85,19 @@ class JobScheduler {
         jobs.removeAll { $0.id == job.id }
         store.deleteJob(id: job.id)
         store.saveJobs(jobs)
+        removeVideoFramesIfUnused(in: job.imageFolder)
     }
 
     func removeJobs(at offsets: IndexSet) {
-        let removedIds = offsets.map { jobs[$0].id }
+        let removedJobs = offsets.map { jobs[$0] }
         jobs.remove(atOffsets: offsets)
-        for id in removedIds {
-            store.deleteJob(id: id)
+        for job in removedJobs {
+            store.deleteJob(id: job.id)
         }
         store.saveJobs(jobs)
+        for job in removedJobs {
+            removeVideoFramesIfUnused(in: job.imageFolder)
+        }
     }
 
     func moveJob(from source: IndexSet, to destination: Int) {
@@ -109,8 +115,10 @@ class JobScheduler {
 
     func updateJob(_ job: ReconstructionJob) {
         guard let index = jobs.firstIndex(where: { $0.id == job.id }) else { return }
+        let previousFolder = jobs[index].imageFolder
         jobs[index] = job
         store.saveJob(job)
+        removeVideoFramesIfUnused(in: previousFolder)
     }
 
     var pendingJobCount: Int {
@@ -119,6 +127,31 @@ class JobScheduler {
 
     var completedJobCount: Int {
         jobs.filter { $0.status == .completed }.count
+    }
+
+    // MARK: - Video frames
+
+    /// The input folder of the job open in the setup sheet. That job can complete while it's
+    /// being edited, and saving the changes puts it back in the queue.
+    var inputFolderBeingEdited: URL?
+
+    /// Input folders of the jobs that may still run. A completed job only runs again if its
+    /// setup sheet was already open.
+    private var neededInputFolders: [URL] {
+        jobs.filter { $0.status != .completed }.map(\.imageFolder) + [inputFolderBeingEdited].compactMap { $0 }
+    }
+
+    /// Deletes a folder of extracted video frames, unless a job still needs it.
+    /// Does nothing for folders chosen by the user.
+    func removeVideoFramesIfUnused(in folder: URL) {
+        guard !neededInputFolders.contains(where: { $0.lastPathComponent == folder.lastPathComponent }) else { return }
+        videoFrameStorage.removeFolder(folder)
+    }
+
+    /// Deletes frames left behind when the app quit before a job was added. Call this only after
+    /// the jobs loaded without errors, because frames of a job missing from `jobs` are deleted.
+    func removeUnusedVideoFrames() {
+        videoFrameStorage.removeFolders(except: neededInputFolders)
     }
 
     // MARK: - Scheduler control
@@ -297,6 +330,9 @@ class JobScheduler {
         defer {
             if imageAccess { imageURL?.stopAccessingSecurityScopedResource() }
             if modelAccess { modelURL?.stopAccessingSecurityScopedResource() }
+            if let job = jobs.first(where: { $0.id == jobId }) {
+                removeVideoFramesIfUnused(in: job.imageFolder)
+            }
         }
 
         if jobs[index].isConversionJob {
