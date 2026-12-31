@@ -16,8 +16,10 @@ struct JobSetupView: View {
     @State private var draft: JobDraft
 
     private let isEditing: Bool
+    private let existingInputFolder: URL?
 
     init(existingJob: ReconstructionJob? = nil) {
+        existingInputFolder = existingJob?.imageFolder
         if let job = existingJob {
             _draft = State(initialValue: JobDraft(from: job))
             isEditing = true
@@ -49,6 +51,15 @@ struct JobSetupView: View {
         }
         .environment(draft)
         .frame(minWidth: 480, minHeight: 432)
+        .onAppear {
+            appDataModel.scheduler.inputFolderBeingEdited = existingInputFolder
+        }
+        .onDisappear {
+            appDataModel.scheduler.inputFolderBeingEdited = nil
+            if let existingInputFolder {
+                appDataModel.scheduler.removeVideoFramesIfUnused(in: existingInputFolder)
+            }
+        }
         .alert(draft.alertMessage, isPresented: $draft.hasError) {
             Button("OK") {}
         }

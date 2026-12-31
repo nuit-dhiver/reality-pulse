@@ -44,6 +44,10 @@
 		BBBB000BBBBB000BBBBB000B /* TextSculptureGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAA000BAAAA000BAAAA000B /* TextSculptureGenerator.swift */; };
 		BBBB000CBBBB000CBBBB000C /* TextSculptureOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAA000CAAAA000CAAAA000C /* TextSculptureOptions.swift */; };
 		BBBB000DBBBB000DBBBB000D /* TextSculptureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAA000DAAAA000DAAAA000D /* TextSculptureTests.swift */; };
+		BBBB000FBBBB000FBBBB000F /* FrameSelectorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAA000FAAAA000FAAAA000F /* FrameSelectorTests.swift */; };
+		BBBB000EBBBB000EBBBB000E /* FrameSelector.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAA000EAAAA000EAAAA000E /* FrameSelector.swift */; };
+		BBBB0010BBBB0010BBBB0010 /* VideoFrameStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAA0010AAAA0010AAAA0010 /* VideoFrameStorage.swift */; };
+		BBBB0011BBBB0011BBBB0011 /* VideoFrameStorageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAA0011AAAA0011AAAA0011 /* VideoFrameStorageTests.swift */; };
 		EEEE0001EEEE0001EEEE0001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = EEEE0002EEEE0002EEEE0002 /* PrivacyInfo.xcprivacy */; };
 /* End PBXBuildFile section */
 
@@ -105,6 +109,10 @@
 		AAAA000BAAAA000BAAAA000B /* TextSculptureGenerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextSculptureGenerator.swift; sourceTree = "<group>"; };
 		AAAA000CAAAA000CAAAA000C /* TextSculptureOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextSculptureOptions.swift; sourceTree = "<group>"; };
 		AAAA000DAAAA000DAAAA000D /* TextSculptureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TextSculptureTests.swift; sourceTree = "<group>"; };
+		AAAA000FAAAA000FAAAA000F /* FrameSelectorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameSelectorTests.swift; sourceTree = "<group>"; };
+		AAAA000EAAAA000EAAAA000E /* FrameSelector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameSelector.swift; sourceTree = "<group>"; };
+		AAAA0010AAAA0010AAAA0010 /* VideoFrameStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoFrameStorage.swift; sourceTree = "<group>"; };
+		AAAA0011AAAA0011AAAA0011 /* VideoFrameStorageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoFrameStorageTests.swift; sourceTree = "<group>"; };
 		EEEE0002EEEE0002EEEE0002 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		EEEE0003EEEE0003EEEE0003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		EEEE0004EEEE0004EEEE0004 /* ObjectCaptureReconstruction.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ObjectCaptureReconstruction.entitlements; sourceTree = "<group>"; };
@@ -206,6 +214,8 @@
 				F974D5692BE1BCB600EFACBA /* AppDataModel.swift */,
 				F9D806822BFE6EA1005A4B94 /* ImageHelper.swift */,
 				A1B2C3D4E5F6A7B8C9D0E1F3 /* VideoHelper.swift */,
+				AAAA000EAAAA000EAAAA000E /* FrameSelector.swift */,
+				AAAA0010AAAA0010AAAA0010 /* VideoFrameStorage.swift */,
 				26B0954A2C091C770097324A /* ThumbnailView.swift */,
 				26B095232C091B810097324A /* Processing */,
 				26B095212C091B740097324A /* Settings */,
@@ -291,6 +301,8 @@
 				F1E2D3C4B5A6978899AABBCD /* ModelExportTests.swift */,
 				AAAA0007AAAA0007AAAA0007 /* SplatGenerationTests.swift */,
 				AAAA000DAAAA000DAAAA000D /* TextSculptureTests.swift */,
+				AAAA000FAAAA000FAAAA000F /* FrameSelectorTests.swift */,
+				AAAA0011AAAA0011AAAA0011 /* VideoFrameStorageTests.swift */,
 			);
 			path = ObjectCaptureReconstructionTests;
 			sourceTree = "<group>";
@@ -422,6 +434,8 @@
 			files = (
 				F9D806832BFE6EA1005A4B94 /* ImageHelper.swift in Sources */,
 				A1B2C3D4E5F6A7B8C9D0E1F2 /* VideoHelper.swift in Sources */,
+				BBBB000EBBBB000EBBBB000E /* FrameSelector.swift in Sources */,
+				BBBB0010BBBB0010BBBB0010 /* VideoFrameStorage.swift in Sources */,
 				F974D11C2BE0484500EFACBA /* ContentView.swift in Sources */,
 				F974D56A2BE1BCB600EFACBA /* AppDataModel.swift in Sources */,
 				26B0954B2C091C770097324A /* ThumbnailView.swift in Sources */,
@@ -463,6 +477,8 @@
 				F1E2D3C4B5A6978899AABBCC /* ModelExportTests.swift in Sources */,
 				BBBB0007BBBB0007BBBB0007 /* SplatGenerationTests.swift in Sources */,
 				BBBB000DBBBB000DBBBB000D /* TextSculptureTests.swift in Sources */,
+				BBBB000FBBBB000FBBBB000F /* FrameSelectorTests.swift in Sources */,
+				BBBB0011BBBB0011BBBB0011 /* VideoFrameStorageTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

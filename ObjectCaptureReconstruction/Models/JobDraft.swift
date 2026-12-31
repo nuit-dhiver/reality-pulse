@@ -36,6 +36,10 @@ private let logger = Logger(subsystem: ObjectCaptureReconstructionApp.subsystem,
     /// The source video file selected by the user (video input mode only).
     var videoFile: URL?
 
+    /// Whether to leave blurry and near-duplicate frames out of the extracted images
+    /// (video input mode only).
+    var skipBlurryAndSimilarFrames = true
+
     /// The existing USDZ model to convert (USDZ input mode only).
     var sourceModelFile: URL?
 
